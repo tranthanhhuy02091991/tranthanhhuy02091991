@@ -1,1 +1,211 @@
-Hello ABC
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeGame - Todo List Quests</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1e1e2e;
+            color: #cdd6f4;
+            max-width: 500px;
+            margin: 50px auto;
+            padding: 20px;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+            border-radius: 10px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #f5c2e7;
+        }
+
+        button {
+            padding: 10px 15px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .btn-google {
+            background-color: #ea4335;
+            color: white;
+            width: 100%;
+            display: block;
+            font-size: 16px;
+            margin-bottom: 20px;
+        }
+
+        .todo-input-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        input {
+            flex: 1;
+            padding: 10px;
+            border-radius: 5px;
+            border: 1px solid #45475a;
+            background-color: #313244;
+            color: white;
+        }
+
+        .btn-add {
+            background-color: #a6e3a1;
+            color: #11111b;
+        }
+
+        ul {
+            list-style: none;
+            padding: 0;
+        }
+
+        li {
+            background: #313244;
+            padding: 12px;
+            margin-bottom: 8px;
+            border-radius: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-left: 5px solid #89b4fa;
+        }
+
+        .btn-delete {
+            background-color: #f38ba8;
+            color: white;
+            padding: 5px 10px;
+            font-size: 12px;
+        }
+
+        #appContent {
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>📋 Todo List Quests</h1>
+
+    <button id="loginBtn" class="btn-google">Đăng nhập bằng Google Account</button>
+
+    <div id="appContent">
+        <p id="welcomeMsg" style="text-align: center; color: #a6e3a1;"></p>
+
+        <div class="todo-input-group">
+            <input type="text" id="todoInput" placeholder="Nhập nhiệm vụ (quest) mới...">
+            <button id="addBtn" class="btn-add">Thêm</button>
+        </div>
+
+        <ul id="todoList"></ul>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+        import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+        import { getFirestore, collection, addDoc, query, where, onSnapshot, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+        // 🟢 ĐIỀN CẤU HÌNH CỦA BẠN VÀO ĐÂY
+        const firebaseConfig = {
+            apiKey: "AIzaSyAoBz-6AP2PYmWLPVK1qrGMLs2dHPZdKpI",
+            authDomain: "lifegame-2ea49.firebaseapp.com",
+            projectId: "lifegame-2ea49",
+            storageBucket: "lifegame-2ea49.firebasestorage.app",
+            messagingSenderId: "797215783220",
+            appId: "1:797215783220:web:0cecfadcfadfe4e0820d61"
+        };
+
+        // Khởi tạo các dịch vụ
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth();
+        const db = getFirestore();
+
+        // Lấy các thẻ HTML
+        const loginBtn = document.getElementById('loginBtn');
+        const appContent = document.getElementById('appContent');
+        const welcomeMsg = document.getElementById('welcomeMsg');
+        const todoInput = document.getElementById('todoInput');
+        const addBtn = document.getElementById('addBtn');
+        const todoListElement = document.getElementById('todoList');
+
+        let unsubscribeTodos = null; // Dùng để hủy theo dõi data khi logout
+
+        // 1. Xử lý click Đăng nhập Google
+        loginBtn.addEventListener('click', () => {
+            signInWithPopup(auth, new GoogleAuthProvider()).catch(err => alert(err.message));
+        });
+
+        // 2. Theo dõi trạng thái Đăng nhập để hiển thị giao diện và tải Data
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                loginBtn.style.display = 'none';
+                appContent.style.display = 'block';
+                welcomeMsg.innerText = `Hi 🧑‍💻 ${user.displayName}!`;
+
+                // Bắt đầu lắng nghe danh sách Todo từ Firestore của riêng User này
+                loadTodosRealtime(user.uid);
+            } else {
+                loginBtn.style.display = 'block';
+                appContent.style.display = 'none';
+                if (unsubscribeTodos) unsubscribeTodos(); // Ngừng lắng nghe nếu logout
+            }
+        });
+
+        // 3. THÊM TASK MỚI VÀO FIRESTORE
+        addBtn.addEventListener('click', async () => {
+            const taskText = todoInput.value.trim();
+            if (!taskText) return;
+
+            const currentUser = auth.currentUser;
+            if (currentUser) {
+                try {
+                    // Thêm một document mới vào collection "todos"
+                    await addDoc(collection(db, "todos"), {
+                        userId: currentUser.uid, // Lưu ID user để phân biệt dữ liệu của từng người
+                        task: taskText,
+                        createdAt: new Date()
+                    });
+                    todoInput.value = ""; // Xóa ô nhập sau khi thêm thành công
+                } catch (error) {
+                    console.error("Lỗi thêm dữ liệu: ", error);
+                }
+            }
+        });
+
+        // 4. LẮNG NGHE DỮ LIỆU THỜI GIAN THỰC (REAL-TIME) TỪ FIRESTORE
+        function loadTodosRealtime(userId) {
+            // Lọc ra các công việc có thuộc tính userId khớp với người đang đăng nhập
+            const q = query(collection(db, "todos"), where("userId", "==", userId));
+
+            // onSnapshot sẽ tự động chạy lại mỗi khi database trên đám mây có thay đổi (Thêm/Xóa)
+            unsubscribeTodos = onSnapshot(q, (snapshot) => {
+                todoListElement.innerHTML = ""; // Xóa danh sách cũ trên màn hình đi để vẽ lại
+
+                snapshot.forEach((todoDoc) => {
+                    const data = todoDoc.data();
+
+                    // Tạo thẻ <li> chứa nội dung task
+                    const li = document.createElement('li');
+                    li.innerText = data.task;
+
+                    // Tạo nút Xóa nhiệm vụ
+                    const deleteBtn = document.createElement('button');
+                    deleteBtn.innerText = "Xóa";
+                    deleteBtn.className = "btn-delete";
+                    // Khi bấm nút xóa, gọi lệnh deleteDoc dựa trên ID của document đó trên Firestore
+                    deleteBtn.onclick = () => deleteDoc(doc(db, "todos", todoDoc.id));
+
+                    li.appendChild(deleteBtn);
+                    todoListElement.appendChild(li);
+                });
+            });
+        }
+    </script>
+</body>
+
+</html>
